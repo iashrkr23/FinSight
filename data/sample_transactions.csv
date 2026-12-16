@@ -1,0 +1,9 @@
+date,type,category,merchant,description,amount,payment_method,is_recurring,notes
+2026-11-01 10:00:00,income,Salary,TechNova India,Monthly Salary,115000,Bank Transfer,true,November salary
+2026-11-03 09:15:00,expense,Rent & Housing,Prestige Residency,Monthly Rent,26500,UPI,true,Apartment rent
+2026-11-05 08:30:00,expense,Subscriptions,Netflix India,Netflix 4K Plan,649,Credit Card,true,Monthly subscription
+2026-11-06 13:20:00,expense,Food & Dining,Swiggy,Lunch Bowl,425,UPI,false,Office lunch
+2026-11-08 19:45:00,expense,Groceries,Blinkit,Weekly Essentials,1340,UPI,false,Fruits and dairy
+2026-11-10 11:00:00,expense,Transportation,Uber India,Airport Cab,780,UPI,false,Client visit
+2026-11-12 20:10:00,expense,Shopping,Amazon India,Desk Lamp & Cable,1899,Credit Card,false,Home office
+2026-11-15 16:40:00,expense,Healthcare,Apollo Pharmacy,Multivitamins,640,UPI,false,Monthly supplements
