@@ -10,8 +10,8 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { Check, RefreshCw, ShieldAlert, TrendingUp, X } from "lucide-react";
-import { apiFetch } from "../api/client";
+import { Check, FileDown, RefreshCw, ShieldAlert, TrendingUp, X } from "lucide-react";
+import { apiDownloadFile, apiFetch } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { Badge, Card, EmptyState, ErrorBanner, LoadingState } from "../components/UI";
 import type { AnomalyScanResponse, ForecastResponse } from "../types";
@@ -68,12 +68,20 @@ export const AnalyticsPage: React.FC = () => {
             Scikit-learn Isolation Forest outlier detection & walk-forward time-series expense forecasting
           </p>
         </div>
-        <button
-          onClick={loadData}
-          className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold flex items-center gap-2 self-start"
-        >
-          <RefreshCw className="h-3.5 w-3.5" /> Re-run ML Pipeline
-        </button>
+        <div className="flex items-center gap-2.5 self-start">
+          <button
+            onClick={() => apiDownloadFile("/reports/monthly-pdf", "finsight_monthly_report.pdf")}
+            className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold flex items-center gap-2"
+          >
+            <FileDown className="h-3.5 w-3.5 text-brand-500" /> Download PDF Report
+          </button>
+          <button
+            onClick={loadData}
+            className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold flex items-center gap-2"
+          >
+            <RefreshCw className="h-3.5 w-3.5" /> Re-run ML Pipeline
+          </button>
+        </div>
       </div>
 
       {/* Forecasting Section */}
@@ -252,6 +260,77 @@ export const AnalyticsPage: React.FC = () => {
                       </p>
                     </div>
                   ))}
+                </div>
+              </Card>
+            )}
+
+            {/* Forecast Accuracy Tracker */}
+            {forecast.accuracy_tracker?.sufficient_data && (
+              <Card className="p-6 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                  <div>
+                    <h3 className="font-bold text-base">Forecast Accuracy Tracker (Walk-Forward Backtest)</h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Out-of-sample error history for {forecast.accuracy_tracker.selected_model} across{" "}
+                      {forecast.accuracy_tracker.evaluated_months_count} month(s)
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2 text-xs">
+                    <Badge variant="info">
+                      MAE: {formatCurrency(forecast.accuracy_tracker.overall_mae, currency, locale)}
+                    </Badge>
+                    <Badge variant="info">
+                      RMSE: {formatCurrency(forecast.accuracy_tracker.overall_rmse, currency, locale)}
+                    </Badge>
+                    <Badge variant="neutral">
+                      MAPE: {forecast.accuracy_tracker.overall_mape_pct.toFixed(1)}%
+                    </Badge>
+                    <Badge variant="success">
+                      95% CI Hit: {forecast.accuracy_tracker.ci_hit_rate_pct.toFixed(0)}%
+                    </Badge>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 dark:bg-slate-800/50 text-slate-500 uppercase">
+                      <tr>
+                        <th className="px-3 py-2.5">Month</th>
+                        <th className="px-3 py-2.5 text-right">Predicted</th>
+                        <th className="px-3 py-2.5 text-right">Actual</th>
+                        <th className="px-3 py-2.5 text-right">Error (Act - Pred)</th>
+                        <th className="px-3 py-2.5 text-right">APE</th>
+                        <th className="px-3 py-2.5 text-center">Within 95% CI</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800 tabular-nums">
+                      {forecast.accuracy_tracker.records.map((rec) => (
+                        <tr key={rec.month}>
+                          <td className="px-3 py-2 font-medium">{formatMonthLabel(rec.month)}</td>
+                          <td className="px-3 py-2 text-right">
+                            {formatCurrency(rec.predicted_expense, currency, locale)}
+                          </td>
+                          <td className="px-3 py-2 text-right font-semibold">
+                            {formatCurrency(rec.actual_expense, currency, locale)}
+                          </td>
+                          <td
+                            className={`px-3 py-2 text-right ${
+                              rec.error > 0 ? "text-rose-500" : "text-emerald-500"
+                            }`}
+                          >
+                            {rec.error >= 0 ? "+" : ""}
+                            {formatCurrency(rec.error, currency, locale)}
+                          </td>
+                          <td className="px-3 py-2 text-right">{rec.ape_pct.toFixed(1)}%</td>
+                          <td className="px-3 py-2 text-center">
+                            <Badge variant={rec.within_ci ? "success" : "warning"}>
+                              {rec.within_ci ? "Yes" : "Outside"}
+                            </Badge>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               </Card>
             )}

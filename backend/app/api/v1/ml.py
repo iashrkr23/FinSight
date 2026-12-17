@@ -4,7 +4,13 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user
 from app.db.session import get_db
 from app.models.user import User
-from app.schemas.ml import AnomalyActionRequest, AnomalyItem, AnomalyScanResponse, ForecastResponse
+from app.schemas.ml import (
+    AnomalyActionRequest,
+    AnomalyItem,
+    AnomalyScanResponse,
+    ForecastAccuracySummary,
+    ForecastResponse,
+)
 from app.services.anomaly_service import scan_anomalies, update_anomaly_status
 from app.services.forecast_service import generate_expense_forecast
 
@@ -35,3 +41,12 @@ def get_forecast(
     current_user: User = Depends(get_current_user),
 ):
     return generate_expense_forecast(db, current_user.id)
+
+
+@router.get("/forecast/accuracy", response_model=ForecastAccuracySummary)
+def get_forecast_accuracy(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    fc = generate_expense_forecast(db, current_user.id)
+    return fc.accuracy_tracker or ForecastAccuracySummary(sufficient_data=False)

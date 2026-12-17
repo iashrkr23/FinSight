@@ -156,3 +156,38 @@ erDiagram
 - `confidence`: Float, Default `0.0`
 - `status`: String(24), Default `'pending_review'` (`pending_review` | `saved` | `discarded`)
 - `created_at`: DateTime(timezone=True)
+
+### 11. `transaction_splits`
+- `id`: Integer PK
+- `transaction_id`: Integer FK (`transactions.id`, CASCADE), Not Null, Indexed
+- `user_id`: Integer FK (`users.id`, CASCADE), Not Null, Indexed
+- `category_id`: Integer FK (`categories.id`, RESTRICT), Not Null, Indexed
+- `amount`: Numeric(14, 2), Not Null, Check (`amount > 0`)
+- `notes`: Text, Nullable
+- `created_at`: DateTime(timezone=True)
+- Composite Index: `ix_transaction_splits_user_cat (user_id, category_id)`
+
+### 12. `category_rules`
+- `id`: Integer PK
+- `user_id`: Integer FK (`users.id`, CASCADE), Not Null, Indexed
+- `pattern`: String(160), Not Null, Indexed
+- `match_type`: String(24), Default `'merchant'`
+- `category_id`: Integer FK (`categories.id`, CASCADE), Not Null
+- `type`: String(16), Not Null (`income` | `expense`)
+- `hit_count`: Integer, Default `1`
+- `created_at`, `updated_at`: DateTime(timezone=True)
+- Unique constraint: `uq_category_rule_user_pattern_type (user_id, pattern, type)`
+
+### 13. `notifications`
+- `id`: Integer PK
+- `user_id`: Integer FK (`users.id`, CASCADE), Not Null, Indexed
+- `notification_type`: String(32), Not Null, Indexed (`budget_alert` | `upcoming_recurring` | `anomaly` | `goal_reminder`)
+- `severity`: String(16), Default `'info'`
+- `title`: String(200), Not Null
+- `message`: Text, Not Null
+- `action_url`: String(120), Nullable
+- `dedup_key`: String(120), Not Null, Indexed
+- `is_read`: Boolean, Default `false`
+- `is_dismissed`: Boolean, Default `false`
+- `created_at`: DateTime(timezone=True)
+- Unique constraint: `uq_notifications_user_dedup (user_id, dedup_key)`

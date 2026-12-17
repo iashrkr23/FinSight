@@ -31,6 +31,15 @@ export interface Category {
   user_id: number | null;
 }
 
+export interface TransactionSplit {
+  id: number;
+  category_id: number;
+  category_name: string | null;
+  category_color: string | null;
+  amount: number;
+  notes: string | null;
+}
+
 export interface Transaction {
   id: number;
   user_id: number;
@@ -48,8 +57,18 @@ export interface Transaction {
   subscription_id: number | null;
   receipt_id: number | null;
   source: string;
+  is_split?: boolean;
+  splits?: TransactionSplit[];
   created_at: string;
   updated_at: string;
+}
+
+export interface CategorySuggestResponse {
+  category_id: number | null;
+  category_name: string | null;
+  confidence: number;
+  source: string;
+  matched_pattern: string | null;
 }
 
 export interface TransactionListResponse {
@@ -287,6 +306,83 @@ export interface ForecastResponse {
     upper_bound: number;
     trend_direction: string;
   }>;
+  accuracy_tracker?: {
+    sufficient_data: boolean;
+    selected_model: string | null;
+    evaluated_months_count: number;
+    overall_mae: number;
+    overall_rmse: number;
+    overall_mape_pct: number;
+    ci_hit_rate_pct: number;
+    records: Array<{
+      month: string;
+      predicted_expense: number;
+      actual_expense: number;
+      error: number;
+      abs_error: number;
+      ape_pct: number;
+      within_ci: boolean;
+    }>;
+  } | null;
+}
+
+export interface FinancialHealthScoreResponse {
+  total_score: number;
+  max_score: number;
+  grade: string;
+  period_label: string;
+  has_data: boolean;
+  components: Array<{
+    key: string;
+    name: string;
+    score: number;
+    max_score: number;
+    status: "strong" | "moderate" | "needs_attention";
+    metric_label: string;
+    explanation: string;
+  }>;
+  recommendations: string[];
+}
+
+export interface NotificationItem {
+  id: number;
+  notification_type: "budget_alert" | "upcoming_recurring" | "anomaly" | "goal_reminder";
+  severity: "info" | "warning" | "critical";
+  title: string;
+  message: string;
+  action_url: string | null;
+  is_read: boolean;
+  is_dismissed: boolean;
+  created_at: string;
+}
+
+export interface NotificationCenterResponse {
+  unread_count: number;
+  total_count: number;
+  notifications: NotificationItem[];
+}
+
+export interface CalendarEvent {
+  id: string;
+  event_date: string;
+  event_type: "recurring_payment" | "salary" | "subscription_renewal" | "goal_deadline" | "transaction";
+  title: string;
+  amount: number | null;
+  direction: "income" | "expense" | "neutral" | null;
+  category: string | null;
+  status: string;
+}
+
+export interface FinancialCalendarResponse {
+  month: string;
+  events: CalendarEvent[];
+  summary: {
+    month: string;
+    total_recurring_outflow: number;
+    total_salary_inflow: number;
+    upcoming_renewals_count: number;
+    goal_deadlines_count: number;
+  };
 }
 
 export interface CopilotResponse {

@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session, joinedload
 from app.models.transaction import Transaction
 from app.schemas.ml import (
     CategoryForecastItem,
+    ForecastAccuracyRecord,
+    ForecastAccuracySummary,
     ForecastPoint,
     ForecastResponse,
     ModelEvaluationMetric,
@@ -126,6 +128,7 @@ def generate_expense_forecast(db: Session, user_id: int) -> ForecastResponse:
             predicted_cashflow_3m=[],
             historical_vs_predicted=[],
             category_forecasts=[],
+            accuracy_tracker=ForecastAccuracySummary(sufficient_data=False),
         )
 
     records = [
@@ -171,6 +174,7 @@ def generate_expense_forecast(db: Session, user_id: int) -> ForecastResponse:
             predicted_cashflow_3m=[],
             historical_vs_predicted=[],
             category_forecasts=[],
+            accuracy_tracker=ForecastAccuracySummary(sufficient_data=False),
         )
 
     exp_series = monthly_piv.loc[train_months, "expense"].to_numpy(dtype=float)
@@ -184,8 +188,9 @@ def generate_expense_forecast(db: Session, user_id: int) -> ForecastResponse:
     }
     chosen_fn = fn_map[best_name]
 
-    # Build historical actual vs one-step-ahead predicted series
+    # Build historical actual vs one-step-ahead predicted series + Walk-forward Accuracy Tracker
     historical_vs_predicted: list[ForecastPoint] = []
+    accuracy_records: list[ForecastAccuracyRecord] = []
     for i, m in enumerate(all_months):
         actual_val = float(monthly_piv.loc[m, "expense"])
         if i < 2:
@@ -195,6 +200,23 @@ def generate_expense_forecast(db: Session, user_id: int) -> ForecastResponse:
             prior = monthly_piv.loc[all_months[:i], "expense"].to_numpy(dtype=float)
             pred_val = chosen_fn(prior)
             margin = max(1.96 * resid_std, pred_val * 0.08)
+            low_b = max(0.0, pred_val - margin)
+            high_b = pred_val + margin
+            if m in train_months:
+                err = actual_val - pred_val
+                abs_err = abs(err)
+                ape = (abs_err / actual_val * 100.0) if actual_val > 0 else 0.0
+                accuracy_records.append(
+                    ForecastAccuracyRecord(
+                        month=str(m),
+                        predicted_expense=round(pred_val, 2),
+                        actual_expense=round(actual_val, 2),
+                        error=round(err, 2),
+                        abs_error=round(abs_err, 2),
+                        ape_pct=round(ape, 2),
+                        within_ci=(low_b <= actual_val <= high_b),
+                    )
+                )
         historical_vs_predicted.append(
             ForecastPoint(
                 month=str(m),
@@ -204,6 +226,30 @@ def generate_expense_forecast(db: Session, user_id: int) -> ForecastResponse:
                 actual_expense=round(actual_val, 2),
             )
         )
+
+    if accuracy_records:
+        errs_arr = np.array([r.error for r in accuracy_records], dtype=float)
+        overall_mae = round(float(np.mean(np.abs(errs_arr))), 2)
+        overall_rmse = round(float(np.sqrt(np.mean(errs_arr**2))), 2)
+        overall_mape = round(float(np.mean([r.ape_pct for r in accuracy_records])), 2)
+        ci_hits = sum(1 for r in accuracy_records if r.within_ci)
+        ci_hit_rate = round((ci_hits / len(accuracy_records)) * 100.0, 1)
+    else:
+        overall_mae = 0.0
+        overall_rmse = 0.0
+        overall_mape = 0.0
+        ci_hit_rate = 0.0
+
+    accuracy_tracker = ForecastAccuracySummary(
+        sufficient_data=True,
+        selected_model=best_name,
+        evaluated_months_count=len(accuracy_records),
+        overall_mae=overall_mae,
+        overall_rmse=overall_rmse,
+        overall_mape_pct=overall_mape,
+        ci_hit_rate_pct=ci_hit_rate,
+        records=accuracy_records,
+    )
 
     # Forecast next 3 months iteratively
     last_train_month = train_months[-1]
@@ -269,7 +315,6 @@ def generate_expense_forecast(db: Session, user_id: int) -> ForecastResponse:
             pred_c = _moving_average_predict(m_series)
             std_c = float(np.std(m_series))
             margin_c = max(1.645 * std_c, pred_c * 0.1)
-            recent_avg = float(np.mean(m_series[-2:]))
             if pred_c > hist_avg * 1.07:
                 trend = "increasing"
             elif pred_c < hist_avg * 0.93:
@@ -308,4 +353,5 @@ def generate_expense_forecast(db: Session, user_id: int) -> ForecastResponse:
         predicted_cashflow_3m=predicted_cashflow_3m,
         historical_vs_predicted=historical_vs_predicted,
         category_forecasts=category_forecasts,
+        accuracy_tracker=accuracy_tracker,
     )

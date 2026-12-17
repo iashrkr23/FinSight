@@ -21,16 +21,18 @@ import {
   ArrowUpRight,
   Bot,
   Calendar,
+  FileDown,
+  HeartPulse,
   PiggyBank,
   Repeat,
   Sparkles,
   TrendingUp,
   Wallet,
 } from "lucide-react";
-import { apiFetch } from "../api/client";
+import { apiDownloadFile, apiFetch } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { Badge, Card, EmptyState, ErrorBanner, LoadingState } from "../components/UI";
-import type { DashboardResponse, ForecastResponse } from "../types";
+import type { DashboardResponse, FinancialHealthScoreResponse, ForecastResponse } from "../types";
 import { formatCurrency, formatMonthLabel } from "../utils/format";
 
 export const DashboardPage: React.FC = () => {
@@ -42,6 +44,8 @@ export const DashboardPage: React.FC = () => {
   const [selectedMonth, setSelectedMonth] = useState<string>("");
   const [data, setData] = useState<DashboardResponse | null>(null);
   const [forecast, setForecast] = useState<ForecastResponse | null>(null);
+  const [healthScore, setHealthScore] = useState<FinancialHealthScoreResponse | null>(null);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -51,16 +55,32 @@ export const DashboardPage: React.FC = () => {
     try {
       const params = new URLSearchParams({ months_range: String(monthsRange) });
       if (selectedMonth) params.set("month", selectedMonth);
-      const [dashRes, fcRes] = await Promise.all([
+      const hsQuery = selectedMonth ? `?month=${selectedMonth}` : "";
+      const [dashRes, fcRes, hsRes] = await Promise.all([
         apiFetch<DashboardResponse>(`/analytics/dashboard?${params.toString()}`),
         apiFetch<ForecastResponse>("/ml/forecast"),
+        apiFetch<FinancialHealthScoreResponse>(`/analytics/health-score${hsQuery}`),
       ]);
       setData(dashRes);
       setForecast(fcRes);
+      setHealthScore(hsRes);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load dashboard");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleDownloadPdf = async () => {
+    setDownloadingPdf(true);
+    try {
+      const monthParam = selectedMonth || (data?.period_label.length === 7 ? data.period_label : "");
+      const qs = monthParam ? `?month=${monthParam}` : "";
+      await apiDownloadFile(`/reports/monthly-pdf${qs}`, `finsight_report_${monthParam || "latest"}.pdf`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to download PDF report");
+    } finally {
+      setDownloadingPdf(false);
     }
   };
 
@@ -114,6 +134,14 @@ export const DashboardPage: React.FC = () => {
             <option value={9}>Last 9 Months</option>
             <option value={12}>Last 12 Months</option>
           </select>
+          <button
+            onClick={handleDownloadPdf}
+            disabled={downloadingPdf}
+            className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold flex items-center gap-1.5 transition disabled:opacity-50"
+          >
+            <FileDown className="h-3.5 w-3.5 text-brand-500" />
+            {downloadingPdf ? "Generating PDF..." : "Monthly PDF Report"}
+          </button>
           <Link
             to="/copilot"
             className="px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-500 text-white text-xs font-semibold flex items-center gap-1.5 transition"
@@ -208,6 +236,85 @@ export const DashboardPage: React.FC = () => {
               </p>
             </Card>
           </div>
+
+          {/* Financial Health Score Panel */}
+          {healthScore && (
+            <Card className="p-6">
+              <div className="grid lg:grid-cols-12 gap-6 items-center">
+                <div className="lg:col-span-4 flex items-center gap-5">
+                  <div className="relative h-24 w-24 shrink-0 rounded-full bg-gradient-to-br from-brand-500/15 to-emerald-500/15 border-4 border-brand-500/40 flex flex-col items-center justify-center">
+                    <span className="text-2xl font-extrabold tabular-nums">
+                      {Math.round(healthScore.total_score)}
+                    </span>
+                    <span className="text-[10px] uppercase tracking-wider text-slate-500">/ 100</span>
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-2">
+                      <HeartPulse className="h-4 w-4 text-brand-500" />
+                      <h2 className="font-bold text-base">Financial Health Score</h2>
+                    </div>
+                    <Badge
+                      variant={
+                        healthScore.total_score >= 80
+                          ? "success"
+                          : healthScore.total_score >= 60
+                          ? "info"
+                          : healthScore.total_score >= 45
+                          ? "warning"
+                          : "danger"
+                      }
+                    >
+                      {healthScore.grade}
+                    </Badge>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Explainable score for {healthScore.period_label}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="lg:col-span-5 grid sm:grid-cols-2 gap-3">
+                  {healthScore.components.map((comp) => {
+                    const pct = (comp.score / comp.max_score) * 100;
+                    const barCls =
+                      comp.status === "strong"
+                        ? "bg-emerald-500"
+                        : comp.status === "moderate"
+                        ? "bg-amber-500"
+                        : "bg-rose-500";
+                    return (
+                      <div
+                        key={comp.key}
+                        className="p-3 rounded-xl border border-slate-200/80 dark:border-slate-800 space-y-1.5"
+                        title={comp.explanation}
+                      >
+                        <div className="flex items-center justify-between text-xs font-semibold">
+                          <span>{comp.name}</span>
+                          <span className="tabular-nums">
+                            {comp.score}/{comp.max_score}
+                          </span>
+                        </div>
+                        <div className="h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                          <div className={`h-full rounded-full ${barCls}`} style={{ width: `${pct}%` }} />
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{comp.metric_label}</p>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="lg:col-span-3 space-y-2 border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-slate-800 pt-4 lg:pt-0 lg:pl-5">
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-500">Top Recommendations</p>
+                  <ul className="space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
+                    {healthScore.recommendations.slice(0, 3).map((rec, i) => (
+                      <li key={i} className="leading-relaxed">
+                        • {rec}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            </Card>
+          )}
 
           {/* Primary Charts Row: Income vs Expenses + Category Pie */}
           <div className="grid lg:grid-cols-12 gap-6">

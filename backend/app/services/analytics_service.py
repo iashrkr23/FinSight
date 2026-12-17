@@ -1,14 +1,15 @@
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Optional
 
-import numpy as np
 import pandas as pd
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.money import money_to_float, quantize_money
 from app.models.budget import Budget
 from app.models.insight import FinancialInsight
 from app.models.subscription import Subscription
-from app.models.transaction import Transaction
+from app.models.transaction import Transaction, TransactionSplit
 from app.schemas.analytics import (
     CategoryBreakdownItem,
     DashboardResponse,
@@ -43,7 +44,7 @@ def _transactions_to_df(rows: list[Transaction]) -> pd.DataFrame:
         records.append(
             {
                 "id": r.id,
-                "amount": float(r.amount),
+                "amount": money_to_float(r.amount),
                 "type": r.type,
                 "category_id": r.category_id,
                 "category_name": r.category.name if r.category else "Uncategorized",
@@ -60,6 +61,46 @@ def _transactions_to_df(rows: list[Transaction]) -> pd.DataFrame:
     return df
 
 
+def _allocate_category_rows(rows: list[Transaction], target_month: Optional[str], year: Optional[int]) -> list[dict]:
+    """Allocate expense transactions across split categories when splits exist, using Decimal precision."""
+    allocated: list[dict] = []
+    for r in rows:
+        if r.type != "expense":
+            continue
+        dt = r.transaction_at
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        ym = dt.strftime("%Y-%m")
+        if year is not None and not target_month:
+            if not ym.startswith(f"{year}-"):
+                continue
+        elif target_month and ym != target_month:
+            continue
+
+        if r.splits:
+            for sp in r.splits:
+                allocated.append(
+                    {
+                        "tx_id": r.id,
+                        "category_id": sp.category_id,
+                        "category_name": sp.category.name if sp.category else "Uncategorized",
+                        "category_color": sp.category.color if sp.category else "#6366f1",
+                        "amount": quantize_money(sp.amount),
+                    }
+                )
+        else:
+            allocated.append(
+                {
+                    "tx_id": r.id,
+                    "category_id": r.category_id,
+                    "category_name": r.category.name if r.category else "Uncategorized",
+                    "category_color": r.category.color if r.category else "#6366f1",
+                    "amount": quantize_money(r.amount),
+                }
+            )
+    return allocated
+
+
 def compute_dashboard(
     db: Session,
     user_id: int,
@@ -69,7 +110,10 @@ def compute_dashboard(
 ) -> DashboardResponse:
     rows = (
         db.query(Transaction)
-        .options(joinedload(Transaction.category))
+        .options(
+            joinedload(Transaction.category),
+            joinedload(Transaction.splits).joinedload(TransactionSplit.category),
+        )
         .filter(Transaction.user_id == user_id)
         .order_by(Transaction.transaction_at.asc())
         .all()
@@ -171,35 +215,56 @@ def compute_dashboard(
             if prev_inc > 0:
                 mom_income_change_pct = round(((monthly_income - prev_inc) / prev_inc) * 100.0, 2)
 
-    # Category breakdown for expenses in period
+    # Category breakdown for expenses in period (split-aware using Decimal)
     exp_period = period_df[period_df["type"] == "expense"]
+    active_month_filter = None if (year is not None and not month) else target_month
+    allocated = _allocate_category_rows(rows, active_month_filter, year)
+
     category_breakdown: list[CategoryBreakdownItem] = []
     biggest_category: Optional[str] = None
     biggest_category_amount = 0.0
     biggest_category_pct = 0.0
+    cat_spend_decimal_map: dict[int, Decimal] = {}
 
-    if not exp_period.empty:
-        cat_grp = (
-            exp_period.groupby(["category_id", "category_name", "category_color"])
-            .agg(amount=("amount", "sum"), transaction_count=("id", "count"))
-            .reset_index()
-            .sort_values("amount", ascending=False)
-        )
-        total_exp_period = float(cat_grp["amount"].sum())
-        for i, crow in enumerate(cat_grp.itertuples(index=False)):
-            pct = round((float(crow.amount) / total_exp_period * 100.0) if total_exp_period > 0 else 0.0, 2)
+    if allocated:
+        cat_agg: dict[int, dict] = {}
+        total_exp_dec = Decimal("0.00")
+        for item in allocated:
+            cid = item["category_id"]
+            amt_d = item["amount"]
+            total_exp_dec += amt_d
+            cat_spend_decimal_map[cid] = cat_spend_decimal_map.get(cid, Decimal("0.00")) + amt_d
+            if cid not in cat_agg:
+                cat_agg[cid] = {
+                    "category_id": cid,
+                    "category_name": item["category_name"],
+                    "category_color": item["category_color"],
+                    "amount": Decimal("0.00"),
+                    "tx_ids": set(),
+                }
+            cat_agg[cid]["amount"] += amt_d
+            cat_agg[cid]["tx_ids"].add(item["tx_id"])
+
+        sorted_cats = sorted(cat_agg.values(), key=lambda x: x["amount"], reverse=True)
+        for i, crow in enumerate(sorted_cats):
+            amt_float = money_to_float(crow["amount"])
+            pct = (
+                round(float((crow["amount"] / total_exp_dec) * Decimal("100")), 2)
+                if total_exp_dec > Decimal("0")
+                else 0.0
+            )
             if i == 0:
-                biggest_category = str(crow.category_name)
-                biggest_category_amount = round(float(crow.amount), 2)
+                biggest_category = crow["category_name"]
+                biggest_category_amount = amt_float
                 biggest_category_pct = pct
             category_breakdown.append(
                 CategoryBreakdownItem(
-                    category_id=int(crow.category_id),
-                    category_name=str(crow.category_name),
-                    category_color=str(crow.category_color),
-                    amount=round(float(crow.amount), 2),
+                    category_id=int(crow["category_id"]),
+                    category_name=str(crow["category_name"]),
+                    category_color=str(crow["category_color"]),
+                    amount=amt_float,
                     percentage=pct,
-                    transaction_count=int(crow.transaction_count),
+                    transaction_count=len(crow["tx_ids"]),
                 )
             )
 
@@ -232,16 +297,20 @@ def compute_dashboard(
     )
     budget_utilization = []
     for b in budgets:
-        spent = float(exp_period.loc[exp_period["category_id"] == b.category_id, "amount"].sum())
-        limit_amt = float(b.limit_amount)
-        util_pct = round((spent / limit_amt * 100.0) if limit_amt > 0 else 0.0, 1)
+        spent_dec = quantize_money(cat_spend_decimal_map.get(b.category_id, Decimal("0.00")))
+        limit_dec = quantize_money(b.limit_amount)
+        util_pct = (
+            round(float((spent_dec / limit_dec) * Decimal("100")), 1)
+            if limit_dec > Decimal("0")
+            else 0.0
+        )
         budget_utilization.append(
             {
                 "category_id": b.category_id,
                 "category_name": b.category.name if b.category else "Category",
                 "category_color": b.category.color if b.category else "#6366f1",
-                "limit_amount": round(limit_amt, 2),
-                "spent_amount": round(spent, 2),
+                "limit_amount": money_to_float(limit_dec),
+                "spent_amount": money_to_float(spent_dec),
                 "utilization_pct": util_pct,
             }
         )

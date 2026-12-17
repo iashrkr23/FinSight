@@ -10,6 +10,7 @@ import { TransactionsPage } from "./pages/TransactionsPage";
 import { AnalyticsPage } from "./pages/AnalyticsPage";
 import { CopilotPage } from "./pages/CopilotPage";
 import { BudgetsPage } from "./pages/BudgetsPage";
+import { CalendarPage } from "./pages/CalendarPage";
 import { SubscriptionsPage } from "./pages/SubscriptionsPage";
 import { GoalsPage } from "./pages/GoalsPage";
 import { ReceiptScannerPage } from "./pages/ReceiptScannerPage";
@@ -45,6 +46,7 @@ export function AppRoutes() {
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/transactions" element={<TransactionsPage />} />
         <Route path="/analytics" element={<AnalyticsPage />} />
+        <Route path="/calendar" element={<CalendarPage />} />
         <Route path="/copilot" element={<CopilotPage />} />
         <Route path="/budgets" element={<BudgetsPage />} />
         <Route path="/subscriptions" element={<SubscriptionsPage />} />

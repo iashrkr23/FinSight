@@ -53,6 +53,60 @@ class TransactionUpdate(BaseModel):
     is_recurring: Optional[bool] = None
 
 
+class TransactionSplitInput(BaseModel):
+    category_id: int
+    amount: float = Field(gt=0)
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+class TransactionSplitsRequest(BaseModel):
+    splits: list[TransactionSplitInput] = Field(min_length=2)
+
+
+class TransactionSplitResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    category_id: int
+    category_name: Optional[str] = None
+    category_color: Optional[str] = None
+    amount: float
+    notes: Optional[str] = None
+
+
+class CategorySuggestRequest(BaseModel):
+    merchant: str = Field(default="", max_length=160)
+    description: Optional[str] = Field(default=None, max_length=300)
+    type: Literal["income", "expense"] = "expense"
+
+
+class CategorySuggestResponse(BaseModel):
+    category_id: Optional[int] = None
+    category_name: Optional[str] = None
+    confidence: float
+    source: str  # 'learned_rule' | 'user_history' | 'keyword_heuristic' | 'fallback'
+    matched_pattern: Optional[str] = None
+
+
+class CategoryLearnRequest(BaseModel):
+    merchant: str = Field(min_length=1, max_length=160)
+    description: Optional[str] = Field(default=None, max_length=300)
+    category_id: int
+    type: Literal["income", "expense"] = "expense"
+
+
+class CategoryRuleResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    pattern: str
+    match_type: str
+    category_id: int
+    category_name: Optional[str] = None
+    type: str
+    hit_count: int
+
+
 class TransactionResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -72,6 +126,8 @@ class TransactionResponse(BaseModel):
     subscription_id: Optional[int] = None
     receipt_id: Optional[int] = None
     source: str
+    is_split: bool = False
+    splits: list[TransactionSplitResponse] = []
     created_at: datetime
     updated_at: datetime
 

@@ -50,3 +50,23 @@ class DashboardResponse(BaseModel):
     upcoming_subscriptions: list[dict]
     budget_utilization: list[dict]
     savings_opportunities: list[dict]
+
+
+class HealthScoreComponent(BaseModel):
+    key: str
+    name: str
+    score: float
+    max_score: float
+    status: str  # 'strong' | 'moderate' | 'needs_attention'
+    metric_label: str
+    explanation: str
+
+
+class FinancialHealthScoreResponse(BaseModel):
+    total_score: float
+    max_score: float = 100.0
+    grade: str  # 'Excellent' | 'Good' | 'Fair' | 'Needs Attention'
+    period_label: str
+    has_data: bool
+    components: list[HealthScoreComponent]
+    recommendations: list[str]

@@ -8,8 +8,10 @@ from app.api.v1 import (
     copilot,
     goals,
     ml,
+    notifications,
     preferences,
     receipts,
+    reports,
     subscriptions,
     transactions,
 )
@@ -26,3 +28,5 @@ api_router.include_router(subscriptions.router)
 api_router.include_router(ml.router)
 api_router.include_router(copilot.router)
 api_router.include_router(receipts.router)
+api_router.include_router(reports.router)
+api_router.include_router(notifications.router)

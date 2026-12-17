@@ -1,8 +1,12 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import {
   ArrowLeftRight,
+  Bell,
   Bot,
+  CalendarDays,
+  Check,
+  CheckCheck,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -19,11 +23,13 @@ import {
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { apiFetch } from "../api/client";
+import type { NotificationCenterResponse } from "../types";
 
 const NAV_ITEMS = [
   { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { to: "/transactions", label: "Transactions", icon: ArrowLeftRight },
   { to: "/analytics", label: "ML & Forecasting", icon: TrendingUp },
+  { to: "/calendar", label: "Financial Calendar", icon: CalendarDays },
   { to: "/copilot", label: "AI Copilot", icon: Bot },
   { to: "/budgets", label: "Smart Budgets", icon: PiggyBank },
   { to: "/subscriptions", label: "Subscriptions", icon: Repeat },
@@ -35,7 +41,37 @@ const NAV_ITEMS = [
 export const AppLayout: React.FC = () => {
   const { user, preferences, theme, setTheme, logout, updateLocalPrefs } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifData, setNotifData] = useState<NotificationCenterResponse | null>(null);
   const navigate = useNavigate();
+
+  const loadNotifications = async () => {
+    try {
+      const res = await apiFetch<NotificationCenterResponse>("/notifications");
+      setNotifData(res);
+    } catch {
+      // ignore background notification errors
+    }
+  };
+
+  useEffect(() => {
+    loadNotifications();
+  }, []);
+
+  const markRead = async (id: number) => {
+    await apiFetch(`/notifications/${id}/read`, { method: "POST" });
+    await loadNotifications();
+  };
+
+  const markAllRead = async () => {
+    await apiFetch("/notifications/read-all", { method: "POST" });
+    await loadNotifications();
+  };
+
+  const dismissNotif = async (id: number) => {
+    await apiFetch(`/notifications/${id}/dismiss`, { method: "POST" });
+    await loadNotifications();
+  };
 
   const toggleTheme = async () => {
     const next = theme === "dark" ? "light" : "dark";
@@ -55,6 +91,106 @@ export const AppLayout: React.FC = () => {
     logout();
     navigate("/auth");
   };
+
+  const unreadCount = notifData?.unread_count || 0;
+
+  const NotificationBell = (
+    <div className="relative">
+      <button
+        onClick={() => {
+          const next = !notifOpen;
+          setNotifOpen(next);
+          if (next) loadNotifications();
+        }}
+        className="relative p-2 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+        aria-label="Open notification center"
+      >
+        <Bell className="h-4 w-4" />
+        {unreadCount > 0 && (
+          <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">
+            {unreadCount > 9 ? "9+" : unreadCount}
+          </span>
+        )}
+      </button>
+
+      {notifOpen && (
+        <>
+          <div className="fixed inset-0 z-40" onClick={() => setNotifOpen(false)} />
+          <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl z-50 overflow-hidden">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200 dark:border-slate-800">
+              <div>
+                <h3 className="text-sm font-bold">Notification Center</h3>
+                <p className="text-[11px] text-slate-500">{unreadCount} unread alert(s)</p>
+              </div>
+              {unreadCount > 0 && (
+                <button
+                  onClick={markAllRead}
+                  className="text-xs font-semibold text-brand-500 hover:underline flex items-center gap-1"
+                >
+                  <CheckCheck className="h-3.5 w-3.5" /> Mark all read
+                </button>
+              )}
+            </div>
+
+            <div className="max-h-96 overflow-y-auto divide-y divide-slate-200/70 dark:divide-slate-800">
+              {!notifData || notifData.notifications.length === 0 ? (
+                <div className="p-6 text-center text-xs text-slate-500">
+                  All caught up! No budget, subscription, anomaly, or goal alerts right now.
+                </div>
+              ) : (
+                notifData.notifications.map((n) => (
+                  <div
+                    key={n.id}
+                    className={`p-3.5 text-xs space-y-1.5 transition ${
+                      n.is_read ? "opacity-75" : "bg-brand-500/5"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!n.is_read) markRead(n.id);
+                          if (n.action_url) {
+                            setNotifOpen(false);
+                            navigate(n.action_url);
+                          }
+                        }}
+                        className="text-left font-semibold text-slate-900 dark:text-white hover:text-brand-500"
+                      >
+                        {n.title}
+                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {!n.is_read && (
+                          <button
+                            onClick={() => markRead(n.id)}
+                            className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-emerald-500"
+                            title="Mark as read"
+                          >
+                            <Check className="h-3 w-3" />
+                          </button>
+                        )}
+                        <button
+                          onClick={() => dismissNotif(n.id)}
+                          className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-400"
+                          title="Dismiss"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+                    <p className="text-slate-600 dark:text-slate-400 leading-relaxed">{n.message}</p>
+                    <span className="inline-block text-[10px] uppercase tracking-wider font-semibold text-slate-400">
+                      {n.notification_type.replace("_", " ")} · {n.severity}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
 
   const SidebarContent = (
     <div className="flex flex-col h-full">
@@ -153,20 +289,30 @@ export const AppLayout: React.FC = () => {
 
       {/* Main area */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="lg:hidden flex items-center justify-between h-14 px-4 border-b border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md sticky top-0 z-30">
-          <button
-            onClick={() => setMobileOpen(true)}
-            className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            <Menu className="h-5 w-5" />
-          </button>
-          <span className="font-bold text-base">FinSight</span>
-          <button
-            onClick={toggleTheme}
-            className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </button>
+        {/* Top bar (desktop notifications + mobile nav) */}
+        <header className="flex items-center justify-between h-14 px-4 sm:px-6 lg:px-8 border-b border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md sticky top-0 z-30">
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => setMobileOpen(true)}
+              className="lg:hidden p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <span className="lg:hidden font-bold text-base">FinSight</span>
+            <span className="hidden lg:inline text-xs font-medium text-slate-500 dark:text-slate-400">
+              Personal Finance Intelligence Platform
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {NotificationBell}
+            <button
+              onClick={toggleTheme}
+              className="lg:hidden p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+          </div>
         </header>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">

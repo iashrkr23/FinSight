@@ -26,8 +26,8 @@ def get_current_user(
         if sub is None or payload.get("type") != "access":
             raise credentials_exception
         user_id = int(sub)
-    except (jwt.PyJWTError, ValueError, TypeError):
-        raise credentials_exception
+    except (jwt.PyJWTError, ValueError, TypeError) as exc:
+        raise credentials_exception from exc
 
     user = db.query(User).filter(User.id == user_id).first()
     if not user or not user.is_active:

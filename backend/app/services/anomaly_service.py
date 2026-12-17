@@ -1,4 +1,3 @@
-from datetime import timedelta
 from typing import Optional
 
 import numpy as np
@@ -77,7 +76,6 @@ def scan_anomalies(db: Session, user_id: int) -> AnomalyScanResponse:
     # 1. Duplicate transaction detection (same merchant + amount within 60 minutes)
     duplicate_tx_ids: dict[int, str] = {}
     for i in range(1, len(txs)):
-        prev = txs[i - 1]
         curr = txs[i]
         # Compare against recent window
         for j in range(i - 1, -1, -1):

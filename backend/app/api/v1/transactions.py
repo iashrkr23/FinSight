@@ -13,15 +13,18 @@ from app.schemas.transaction import (
     TransactionCreate,
     TransactionListResponse,
     TransactionResponse,
+    TransactionSplitsRequest,
     TransactionUpdate,
 )
 from app.services.transaction_service import (
+    clear_transaction_splits,
     create_transaction,
     delete_transaction,
     export_transactions_csv,
     get_transaction,
     import_transactions_csv,
     list_transactions,
+    set_transaction_splits,
     update_transaction,
 )
 
@@ -121,3 +124,22 @@ def remove_transaction(
     current_user: User = Depends(get_current_user),
 ):
     delete_transaction(db, current_user.id, tx_id)
+
+
+@router.post("/{tx_id}/splits", response_model=TransactionResponse)
+def split_transaction(
+    tx_id: int,
+    payload: TransactionSplitsRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return set_transaction_splits(db, current_user.id, tx_id, payload)
+
+
+@router.delete("/{tx_id}/splits", response_model=TransactionResponse)
+def remove_transaction_splits(
+    tx_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return clear_transaction_splits(db, current_user.id, tx_id)

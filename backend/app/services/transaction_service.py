@@ -2,32 +2,48 @@ import csv
 import io
 import math
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Optional
 
 from fastapi import HTTPException, status
-from sqlalchemy import asc, desc, func, or_
+from sqlalchemy import asc, desc, or_
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.money import decimal_sum, money_to_float, quantize_money
 from app.models.category import Category
-from app.models.transaction import Transaction
+from app.models.transaction import Transaction, TransactionSplit
 from app.schemas.transaction import (
     CSVImportResult,
     TransactionCreate,
     TransactionListResponse,
     TransactionResponse,
+    TransactionSplitResponse,
+    TransactionSplitsRequest,
     TransactionSummary,
     TransactionUpdate,
 )
+from app.services.categorization_service import learn_category_rule
 
 
 def _to_response(tx: Transaction) -> TransactionResponse:
+    splits = [
+        TransactionSplitResponse(
+            id=sp.id,
+            category_id=sp.category_id,
+            category_name=sp.category.name if sp.category else None,
+            category_color=sp.category.color if sp.category else None,
+            amount=money_to_float(sp.amount),
+            notes=sp.notes,
+        )
+        for sp in (tx.splits or [])
+    ]
     return TransactionResponse(
         id=tx.id,
         user_id=tx.user_id,
         category_id=tx.category_id,
         category_name=tx.category.name if tx.category else None,
         category_color=tx.category.color if tx.category else None,
-        amount=float(tx.amount),
+        amount=money_to_float(tx.amount),
         type=tx.type,
         merchant=tx.merchant,
         description=tx.description,
@@ -38,6 +54,8 @@ def _to_response(tx: Transaction) -> TransactionResponse:
         subscription_id=tx.subscription_id,
         receipt_id=tx.receipt_id,
         source=tx.source,
+        is_split=len(splits) > 0,
+        splits=splits,
         created_at=tx.created_at,
         updated_at=tx.updated_at,
     )
@@ -80,7 +98,7 @@ def create_transaction(db: Session, user_id: int, payload: TransactionCreate) ->
     tx = Transaction(
         user_id=user_id,
         category_id=payload.category_id,
-        amount=round(float(payload.amount), 2),
+        amount=quantize_money(payload.amount),
         type=payload.type,
         merchant=payload.merchant.strip(),
         description=payload.description.strip() if payload.description else None,
@@ -92,9 +110,18 @@ def create_transaction(db: Session, user_id: int, payload: TransactionCreate) ->
         receipt_id=payload.receipt_id,
     )
     db.add(tx)
+    learn_category_rule(db, user_id, tx.merchant, tx.category_id, tx.type, commit=False)
     db.commit()
     db.refresh(tx)
-    tx = db.query(Transaction).options(joinedload(Transaction.category)).filter(Transaction.id == tx.id).first()
+    tx = (
+        db.query(Transaction)
+        .options(
+            joinedload(Transaction.category),
+            joinedload(Transaction.splits).joinedload(TransactionSplit.category),
+        )
+        .filter(Transaction.id == tx.id)
+        .first()
+    )
     return _to_response(tx)
 
 
@@ -114,7 +141,14 @@ def list_transactions(
     page: int = 1,
     page_size: int = 20,
 ) -> TransactionListResponse:
-    query = db.query(Transaction).options(joinedload(Transaction.category)).filter(Transaction.user_id == user_id)
+    query = (
+        db.query(Transaction)
+        .options(
+            joinedload(Transaction.category),
+            joinedload(Transaction.splits).joinedload(TransactionSplit.category),
+        )
+        .filter(Transaction.user_id == user_id)
+    )
 
     if search:
         term = f"%{search.strip()}%"
@@ -140,13 +174,17 @@ def list_transactions(
     if max_amount is not None:
         query = query.filter(Transaction.amount <= max_amount)
 
-    # Aggregate summary across all matching rows (before pagination)
+    # Aggregate summary across all matching rows (before pagination) using Decimal
     filtered_rows = query.all()
     total = len(filtered_rows)
-    total_income = sum(float(r.amount) for r in filtered_rows if r.type == "income")
-    total_expenses = sum(float(r.amount) for r in filtered_rows if r.type == "expense")
-    net_savings = total_income - total_expenses
-    savings_rate = (net_savings / total_income * 100.0) if total_income > 0 else 0.0
+    total_income_dec = decimal_sum(r.amount for r in filtered_rows if r.type == "income")
+    total_expenses_dec = decimal_sum(r.amount for r in filtered_rows if r.type == "expense")
+    net_savings_dec = total_income_dec - total_expenses_dec
+    savings_rate = (
+        float((net_savings_dec / total_income_dec) * Decimal("100"))
+        if total_income_dec > Decimal("0")
+        else 0.0
+    )
 
     sort_col_map = {
         "transaction_at": Transaction.transaction_at,
@@ -169,9 +207,9 @@ def list_transactions(
         page_size=page_size,
         total_pages=total_pages,
         summary=TransactionSummary(
-            total_income=round(total_income, 2),
-            total_expenses=round(total_expenses, 2),
-            net_savings=round(net_savings, 2),
+            total_income=money_to_float(total_income_dec),
+            total_expenses=money_to_float(total_expenses_dec),
+            net_savings=money_to_float(net_savings_dec),
             savings_rate=round(savings_rate, 2),
             transaction_count=total,
         ),
@@ -181,7 +219,10 @@ def list_transactions(
 def get_transaction(db: Session, user_id: int, tx_id: int) -> TransactionResponse:
     tx = (
         db.query(Transaction)
-        .options(joinedload(Transaction.category))
+        .options(
+            joinedload(Transaction.category),
+            joinedload(Transaction.splits).joinedload(TransactionSplit.category),
+        )
         .filter(Transaction.id == tx_id, Transaction.user_id == user_id)
         .first()
     )
@@ -193,9 +234,26 @@ def get_transaction(db: Session, user_id: int, tx_id: int) -> TransactionRespons
 def update_transaction(
     db: Session, user_id: int, tx_id: int, payload: TransactionUpdate
 ) -> TransactionResponse:
-    tx = db.query(Transaction).filter(Transaction.id == tx_id, Transaction.user_id == user_id).first()
+    tx = (
+        db.query(Transaction)
+        .options(joinedload(Transaction.splits))
+        .filter(Transaction.id == tx_id, Transaction.user_id == user_id)
+        .first()
+    )
     if not tx:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
+
+    if tx.splits:
+        if payload.amount is not None and quantize_money(payload.amount) != quantize_money(tx.amount):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Clear or update transaction splits before changing the total transaction amount.",
+            )
+        if payload.type is not None and payload.type != tx.type:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Clear transaction splits before changing the transaction type.",
+            )
 
     next_type = payload.type or tx.type
     next_cat_id = payload.category_id or tx.category_id
@@ -207,7 +265,7 @@ def update_transaction(
         )
 
     if payload.amount is not None:
-        tx.amount = round(float(payload.amount), 2)
+        tx.amount = quantize_money(payload.amount)
     if payload.type is not None:
         tx.type = payload.type
     if payload.category_id is not None:
@@ -228,10 +286,85 @@ def update_transaction(
     if payload.is_recurring is not None:
         tx.is_recurring = payload.is_recurring
 
+    if payload.category_id is not None or payload.merchant is not None:
+        learn_category_rule(db, user_id, tx.merchant, tx.category_id, tx.type, commit=False)
+
     db.commit()
     db.refresh(tx)
-    tx = db.query(Transaction).options(joinedload(Transaction.category)).filter(Transaction.id == tx.id).first()
+    tx = (
+        db.query(Transaction)
+        .options(
+            joinedload(Transaction.category),
+            joinedload(Transaction.splits).joinedload(TransactionSplit.category),
+        )
+        .filter(Transaction.id == tx.id)
+        .first()
+    )
     return _to_response(tx)
+
+
+def set_transaction_splits(
+    db: Session, user_id: int, tx_id: int, payload: TransactionSplitsRequest
+) -> TransactionResponse:
+    tx = (
+        db.query(Transaction)
+        .options(joinedload(Transaction.splits))
+        .filter(Transaction.id == tx_id, Transaction.user_id == user_id)
+        .first()
+    )
+    if not tx:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
+
+    tx_total = quantize_money(tx.amount)
+    split_total = decimal_sum(s.amount for s in payload.splits)
+    if split_total != tx_total:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Split amounts must sum to the original transaction total "
+                f"(expected {tx_total}, got {split_total})."
+            ),
+        )
+
+    for s in payload.splits:
+        cat = get_accessible_category(db, user_id, s.category_id)
+        if cat.type != tx.type:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Category '{cat.name}' is for {cat.type}, not {tx.type}.",
+            )
+
+    # Replace existing splits cleanly
+    db.query(TransactionSplit).filter(
+        TransactionSplit.transaction_id == tx.id,
+        TransactionSplit.user_id == user_id,
+    ).delete()
+
+    for s in payload.splits:
+        db.add(
+            TransactionSplit(
+                transaction_id=tx.id,
+                user_id=user_id,
+                category_id=s.category_id,
+                amount=quantize_money(s.amount),
+                notes=s.notes.strip() if s.notes else None,
+            )
+        )
+
+    db.commit()
+    return get_transaction(db, user_id, tx.id)
+
+
+def clear_transaction_splits(db: Session, user_id: int, tx_id: int) -> TransactionResponse:
+    tx = db.query(Transaction).filter(Transaction.id == tx_id, Transaction.user_id == user_id).first()
+    if not tx:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
+    db.query(TransactionSplit).filter(
+        TransactionSplit.transaction_id == tx.id,
+        TransactionSplit.user_id == user_id,
+    ).delete()
+    db.commit()
+    return get_transaction(db, user_id, tx.id)
 
 
 def delete_transaction(db: Session, user_id: int, tx_id: int) -> None:
@@ -311,8 +444,8 @@ def import_transactions_csv(db: Session, user_id: int, raw_bytes: bytes) -> CSVI
                     tx_dt = datetime.fromisoformat(date_raw)
                     if tx_dt.tzinfo is None:
                         tx_dt = tx_dt.replace(tzinfo=timezone.utc)
-                except ValueError:
-                    raise ValueError(f"Unrecognized date '{date_raw}'")
+                except ValueError as exc:
+                    raise ValueError(f"Unrecognized date '{date_raw}'") from exc
 
             payment_method = norm_row.get("payment_method") or "UPI"
             notes = norm_row.get("notes") or None

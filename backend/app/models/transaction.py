@@ -59,3 +59,33 @@ class Transaction(Base):
 
     user: Mapped["User"] = relationship(back_populates="transactions")
     category: Mapped["Category"] = relationship()
+    splits: Mapped[list["TransactionSplit"]] = relationship(
+        back_populates="transaction",
+        cascade="all, delete-orphan",
+        order_by="TransactionSplit.id.asc()",
+    )
+
+
+class TransactionSplit(Base):
+    __tablename__ = "transaction_splits"
+    __table_args__ = (
+        CheckConstraint("amount > 0", name="ck_transaction_split_positive_amount"),
+        Index("ix_transaction_splits_user_cat", "user_id", "category_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    transaction_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("transactions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    category_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("categories.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    amount: Mapped[float] = mapped_column(Numeric(14, 2), nullable=False)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    transaction: Mapped["Transaction"] = relationship(back_populates="splits")
+    category: Mapped["Category"] = relationship()

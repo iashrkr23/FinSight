@@ -1,7 +1,7 @@
 import io
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
@@ -200,8 +200,11 @@ async def process_receipt_upload(db: Session, user_id: int, file: UploadFile) ->
     try:
         with Image.open(io.BytesIO(content)) as verify_img:
             verify_img.verify()
-    except Exception:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Corrupted or invalid image file.")
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Corrupted or invalid image file.",
+        ) from exc
 
     user_dir = settings.upload_path / f"user_{user_id}"
     user_dir.mkdir(parents=True, exist_ok=True)

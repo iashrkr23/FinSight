@@ -58,6 +58,27 @@ class ModelEvaluationMetric(BaseModel):
     selected: bool
 
 
+class ForecastAccuracyRecord(BaseModel):
+    month: str
+    predicted_expense: float
+    actual_expense: float
+    error: float
+    abs_error: float
+    ape_pct: float
+    within_ci: bool
+
+
+class ForecastAccuracySummary(BaseModel):
+    sufficient_data: bool
+    selected_model: Optional[str] = None
+    evaluated_months_count: int = 0
+    overall_mae: float = 0.0
+    overall_rmse: float = 0.0
+    overall_mape_pct: float = 0.0
+    ci_hit_rate_pct: float = 0.0
+    records: list[ForecastAccuracyRecord] = []
+
+
 class ForecastResponse(BaseModel):
     sufficient_data: bool
     months_available: int
@@ -72,3 +93,4 @@ class ForecastResponse(BaseModel):
     predicted_cashflow_3m: list[dict]
     historical_vs_predicted: list[ForecastPoint]
     category_forecasts: list[CategoryForecastItem]
+    accuracy_tracker: Optional[ForecastAccuracySummary] = None

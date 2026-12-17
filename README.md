@@ -7,10 +7,12 @@ Designed with Indian personal finance conventions (`INR / ₹` with `en-IN` form
 ## Key Capabilities
 
 - **Authentication & Isolation**: Bcrypt password hashing, HS256 JWT tokens, protected routes, per-user financial isolation, and configurable currency/theme preferences.
-- **Complete Transaction Ledger**: Full CRUD, multi-criteria filtering, sorting, pagination, bulk CSV import/export, and automatic income/expense/savings calculation.
-- **Interactive Dashboard & Visualizations**: KPI cards, Income vs Expenses bar chart, Category spending donut chart, ML predicted vs actual trend chart, budget utilization bars, and savings opportunities.
-- **ML Spending Anomaly Detection**: Combines Scikit-learn **Isolation Forest**, category-level robust Z-scores (MAD), sudden monthly spending increases, and 60-minute duplicate charge detection with user Confirm/Dismiss feedback.
-- **Expense Forecasting Engine**: Walk-forward evaluation of **Weighted Moving Average**, **Holt Exponential Smoothing**, and **Ridge Time-Series Regression** with automatic RMSE model selection, 95% confidence intervals, and data-sufficiency guards (`>= 3` months required).
+- **Complete Transaction Ledger & Splitting**: Full CRUD, multi-criteria filtering, sorting, pagination, bulk CSV import/export, smart category suggestions with user-correction learning, and exact-Decimal multi-category transaction splitting.
+- **Interactive Dashboard, Health Score & Financial Calendar**: KPI cards, 0–100 explainable Financial Health Score (Savings Rate, Budget Adherence, Expense Stability, Goal Progress), monthly Financial Calendar (salary, recurring bills, subscription renewals, goal deadlines), and Recharts visualizations.
+- **Monthly Financial PDF Report**: Downloadable multi-section PDF report (ReportLab) summarizing income, expenses, savings, health score, category breakdown, budget performance, anomalies, ML forecasts, and an AI executive summary.
+- **Centralized Notification Center**: Aggregates budget threshold alerts (70%/90%/100%), upcoming recurring renewals, active ML anomalies, and savings goal reminders with read/dismiss persistence.
+- **ML Anomaly Detection & Forecast Accuracy Tracker**: Isolation Forest + MAD Z-score + duplicate detection alongside 3-model expense forecasting (Weighted Moving Average, Holt Exponential Smoothing, Ridge Regression) with walk-forward MAE, RMSE, MAPE, and 95% CI hit-rate tracking.
+- **GitHub Actions CI**: Automated pull-request & push workflow running Ruff linting, Alembic migrations, `pytest`, TypeScript typecheck, Vite build, and `vitest`.
 - **AI Financial Copilot**: Executes structured backend Python financial tools rather than letting an LLM invent numbers. Works with `OPENAI_API_KEY` or `GEMINI_API_KEY`, and includes a deterministic local NL-to-Tool fallback engine when no external LLM key is configured.
 - **Subscription Intelligence**: Automatically detects recurring merchants, billing cadence (`weekly`, `monthly`, `quarterly`, `yearly`), upcoming 30-day bills, and potentially forgotten subscriptions.
 - **Smart Budgets, What-If Simulator & Savings Goals**: 70% / 90% / 100% utilization alerts, historical budget recommendations, What-If spending reduction calculator, and surplus-backed goal feasibility warnings.
@@ -88,12 +90,14 @@ npm run dev
 ### 3. Running Tests
 
 ```powershell
-# Backend tests (auth, user isolation, CRUD, ML, Copilot, OCR, edge cases)
+# Backend linting & tests (auth, user isolation, CRUD, splitting, ML, Health Score, PDF, Copilot, OCR, edge cases)
 cd backend
+.\.venv\Scripts\ruff.exe check app tests
 .\.venv\Scripts\python.exe -m pytest -v
 
-# Frontend build & component tests
+# Frontend typecheck, build & component tests
 cd frontend
+npx tsc --noEmit
 npm run build
 npm test
 ```

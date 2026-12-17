@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Optional
 
 import numpy as np
@@ -6,6 +7,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import extract
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.money import money_to_float, quantize_money
 from app.models.budget import Budget
 from app.models.category import Category
 from app.models.transaction import Transaction
@@ -30,10 +32,11 @@ def _alert_level(pct: float) -> str:
     return "normal"
 
 
-def _month_spend_by_category(db: Session, user_id: int, month: str) -> dict[int, float]:
+def _month_spend_by_category(db: Session, user_id: int, month: str) -> dict[int, Decimal]:
     year, mon = map(int, month.split("-"))
     rows = (
         db.query(Transaction)
+        .options(joinedload(Transaction.splits))
         .filter(
             Transaction.user_id == user_id,
             Transaction.type == "expense",
@@ -42,9 +45,13 @@ def _month_spend_by_category(db: Session, user_id: int, month: str) -> dict[int,
         )
         .all()
     )
-    totals: dict[int, float] = {}
+    totals: dict[int, Decimal] = {}
     for r in rows:
-        totals[r.category_id] = totals.get(r.category_id, 0.0) + float(r.amount)
+        if r.splits:
+            for sp in r.splits:
+                totals[sp.category_id] = totals.get(sp.category_id, Decimal("0.00")) + quantize_money(sp.amount)
+        else:
+            totals[r.category_id] = totals.get(r.category_id, Decimal("0.00")) + quantize_money(r.amount)
     return totals
 
 
@@ -60,10 +67,14 @@ def list_budgets_with_status(db: Session, user_id: int, month: Optional[str] = N
     spend_map = _month_spend_by_category(db, user_id, target_month)
     items: list[BudgetStatusItem] = []
     for b in budgets:
-        spent = round(spend_map.get(b.category_id, 0.0), 2)
-        limit_amt = round(float(b.limit_amount), 2)
-        remaining = round(limit_amt - spent, 2)
-        util_pct = round((spent / limit_amt * 100.0) if limit_amt > 0 else 0.0, 2)
+        spent_dec = quantize_money(spend_map.get(b.category_id, Decimal("0.00")))
+        limit_dec = quantize_money(b.limit_amount)
+        remaining_dec = limit_dec - spent_dec
+        util_pct = (
+            round(float((spent_dec / limit_dec) * Decimal("100")), 2)
+            if limit_dec > Decimal("0")
+            else 0.0
+        )
         items.append(
             BudgetStatusItem(
                 id=b.id,
@@ -71,9 +82,9 @@ def list_budgets_with_status(db: Session, user_id: int, month: Optional[str] = N
                 category_name=b.category.name if b.category else "Category",
                 category_color=b.category.color if b.category else "#6366f1",
                 month=b.month,
-                limit_amount=limit_amt,
-                spent_amount=spent,
-                remaining_amount=remaining,
+                limit_amount=money_to_float(limit_dec),
+                spent_amount=money_to_float(spent_dec),
+                remaining_amount=money_to_float(remaining_dec),
                 utilization_pct=util_pct,
                 alert_level=_alert_level(util_pct),
                 is_recommended=b.is_recommended,
